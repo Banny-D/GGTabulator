@@ -12,6 +12,7 @@
   <script defer src="vendor/jszip.min.js"></script>
   <script defer src="tabulator.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="payment.js"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -27,8 +28,10 @@
     <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 10V7H5a2 2 0 0 1 0-4h12v4M3 5v13q0 2 2 2h15v-4"/><rect x="14" y="10" width="8" height="6" rx="2"/><path d="M17 13h.1"/></symbol>
     <symbol id="coins" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 8 3 4 3-4m-6 4h6m-6 3h6m-3-3v5"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
     <symbol id="sheet" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></symbol>
+    <symbol id="picture" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 6"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="white"/><path d="m9 13 2 2 4-5"/></symbol>
   </svg>
   <header><nav class="wrap">
@@ -75,8 +78,37 @@
           </div>
           <div class="tools">
             <label><svg><use href="#search"/></svg><input id="searchCN" type="search" placeholder="搜索 CN" aria-label="搜索 CN"></label>
+            <button id="configure" class="outline" aria-expanded="false" aria-controls="exportOptions"><svg><use href="#sliders"/></svg>列设置</button>
+            <button id="payment" class="outline" aria-haspopup="dialog"><svg><use href="#picture"/></svg>付款图片</button>
             <button id="save" class="primary"><svg><use href="#down"/></svg><span>导出肾表</span></button>
           </div>
+        </div>
+        <div id="exportOptions" hidden>
+          <div class="option-heading">
+            <strong>Excel 导出</strong>
+            <button id="defaults">恢复默认</button>
+          </div>
+          <div class="option-row" role="group" aria-label="所有分盒">
+            <span>每个分盒</span>
+            <label><input type="checkbox" name="details" checked>内容明细</label>
+            <label><input type="checkbox" name="groupCount" checked>数量</label>
+            <label><input type="checkbox" name="groupAmount" checked>分盒价</label>
+          </div>
+          <div class="option-row" role="group" aria-label="Excel 个人汇总" id="personalColumns">
+            <span>个人汇总</span>
+            <label><input type="checkbox" name="summary" checked>商品明细汇总</label>
+            <label><input type="checkbox" name="count" checked>总数</label>
+            <label><input type="checkbox" name="amount" checked>总金额</label>
+            <label><input type="checkbox" name="paid" checked>已交</label>
+            <label><input type="checkbox" name="balance" checked>退补</label>
+            <label><input type="checkbox" name="wechat" checked>微信参考金额</label>
+          </div>
+          <p class="red" id="optionError" hidden>请至少选择一项可用的 Excel 输出列。</p>
+          <div id="previewColumns">
+            <strong>网页预览与付款图片</strong>
+          </div>
+          <p id="paymentNote"></p>
+          <p id="storageNote" role="status"></p>
         </div>
         <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
         <div id="summary"></div>
@@ -93,7 +125,46 @@
     <p>在 symbol 表填写商品名和简称。在 paid 表的表头下填写 CN 和已交金额，重复 CN 自动合并。无需退补可清空或删除 paid 表。</p>
     <h3>3　导入、核对并导出</h3>
     <p>选择或拖入 .xlsx 文件。查看分盒调价和，核对红色应补、蓝色应退金额。搜索仅筛选预览，导出始终包含全部记录。</p>
+    <p>在“列设置”中分别选择 Excel 和网页预览的列。微信参考金额按应补额加 0.1% 后向上进到分，无已交记录时按总金额计算，退款和结清不加费。</p>
+    <h3>4　导出付款图片</h3>
+    <p>点击“付款图片”，可将项目名称、备注和收款二维码放在表格右侧或底部。图片使用网页预览的列，包含全团记录。下载前请核对付款金额和收款码。</p>
     <a href="../input.xlsx" download="input.xlsx" class="primary"><svg><use href="#down"/></svg>下载模板</a>
+  </dialog>
+  <dialog id="paymentDialog" aria-labelledby="paymentTitle">
+    <form method="dialog"><button aria-label="关闭付款图片"><svg><use href="#close"/></svg></button></form>
+    <h2 id="paymentTitle">付款图片</h2>
+    <div class="payment-layout">
+      <div>
+        <p>使用网页预览的列，包含全团记录。图片最大 500 KB，优先使用 PNG，超出时自动压缩为 JPG。</p>
+        <label for="project">项目名称 <span>选填</span></label>
+        <input id="project" type="text" placeholder="如 春日吧唧团" autocomplete="off">
+        <label for="remarks">备注 <span>选填</span></label>
+        <textarea id="remarks" rows="3" placeholder="如 付款时请备注 CN，付款后在群里接龙。" autocomplete="off"></textarea>
+        <div class="qr-row">
+          <input hidden type="file" id="qrFile" accept="image/png,image/jpeg,image/webp">
+          <img hidden id="qrThumb" alt="收款码缩略图">
+          <button id="pickQr" class="outline"><svg><use href="#upload"/></svg><span>添加收款码</span></button>
+          <button id="removeQr" hidden>移除</button>
+        </div>
+        <p>支持 10 MB 以内的 PNG、JPG 或 WebP。请先裁去无关信息，核对收款人。</p>
+        <p class="red" id="qrError" role="alert"></p>
+        <div class="placement" role="group" aria-label="文字和收款码位置">
+          <strong>文字和收款码位置</strong>
+          <label><input type="radio" name="placement" value="right" checked>右侧</label>
+          <label><input type="radio" name="placement" value="bottom">底部</label>
+        </div>
+        <label class="remember"><input id="rememberPayment" type="checkbox">在此浏览器记住项目、备注、收款码和位置</label>
+        <p id="paymentStorage" role="status"></p>
+      </div>
+      <div class="image-preview" tabindex="0" aria-label="全团付款图片预览">
+        <img id="paymentImage" alt="付款核对单" hidden>
+      </div>
+    </div>
+    <div class="payment-footer">
+      <p id="imageStatus" role="status"></p>
+      <button id="zoomImage" aria-controls="paymentImage" hidden>查看原图</button>
+      <button id="downloadImage" class="primary" disabled><svg><use href="#down"/></svg><span>下载图片</span></button>
+    </div>
   </dialog>
   <dialog id="feedback" aria-labelledby="feedbackTitle">
     <form method="dialog"><button aria-label="关闭联系作者"><svg><use href="#close"/></svg></button></form>

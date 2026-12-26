@@ -31,6 +31,22 @@ function cell(row, content, className = '') {
     row.append(el);
 }
 
+// 网页与付款图共用同一组列。搜索只过滤网页中的行。
+function previewColumns(hasPaid, show) {
+    const columns = [{ key: 'cn', title: 'CN', value: c => c.cn }];
+    if (show.summary) columns.push({ key: 'details', title: '商品明细汇总', value: c => c.summary });
+    if (show.count) columns.push({ key: 'count', title: '数量', value: c => String(c.quantity) });
+    if (show.amount) columns.push({ key: 'amount', title: '应收金额', value: c => money(c.total) });
+    if (hasPaid && show.paid) columns.push({ key: 'paid', title: '已交金额', value: c => money(c.payment ?? zero) });
+    if (hasPaid && show.balance) columns.push({
+        key: 'balance', title: '退补金额',
+        value: c => c.balance.isZero() ? '已结清' : (c.balance.isPositive() ? '补 ' : '退 ') + money(c.balance.abs()),
+        color: c => c.balance.isZero() ? 'green' : c.balance.isPositive() ? 'red' : 'blue'
+    });
+    if (show.wechat) columns.push({ key: 'wechat', title: '微信参考金额', value: c => money(c.wechat) });
+    return columns;
+}
+
 function renderTable() {
     $('table').classList.toggle('checking', checking);
     $('#preview').setAttribute('aria-pressed', !checking);
@@ -58,24 +74,14 @@ function renderTable() {
         $('#summary').textContent = `共 ${groups.length} 个分盒，调价和按原始调价 × 数量累计。`;
         return;
     }
-    const labels = ['CN', '商品明细', '数量', '应收金额'];
-    if (hasPaid) labels.push('已交金额', '退补金额');
-    labels.forEach((s, i) => cell(title, s, i === 1 ? 'details' : ''));
+    const columns = previewColumns(hasPaid, selectedColumns(previewChoices));
+    for (const col of columns) cell(title, col.title, col.key);
     const query = $('#searchCN').value.trim().toLowerCase();
     for (const c of customers) {
         if (!c.cn.toLowerCase().includes(query)) continue;
         const row = body.insertRow();
-        cell(row, c.cn);
-        const details = Array.from(c.parts, ([g, p]) =>
-            g.title + ' · ' + Array.from(p.items, ([name, n]) => name + ' × ' + n).join('、'));
-        cell(row, details.join('　') || '仅有付款记录', 'details');
-        cell(row, c.quantity);
-        cell(row, money(c.total));
-        if (hasPaid) {
-            cell(row, money(c.payment ?? zero));
-            if (c.balance.isZero()) cell(row, '已结清', 'green');
-            else if (c.balance.isPositive()) cell(row, '补 ' + money(c.balance), 'red');
-            else cell(row, '退 ' + money(c.balance.abs()), 'blue');
+        for (const col of columns) {
+            cell(row, col.value(c), col.color ? col.key + ' ' + col.color(c) : col.key);
         }
     }
     const shown = body.rows.length;
@@ -90,6 +96,62 @@ function showMessage(message, error = false) {
     $('#message').hidden = !message;
     $('#message').classList.toggle('error', error);
 }
+
+const excelChoices = Array.from(document.querySelectorAll('#exportOptions input'));
+const previewRow = $('#personalColumns').cloneNode(true);
+previewRow.removeAttribute('id');
+previewRow.setAttribute('aria-label', '网页预览个人汇总');
+$('#previewColumns').append(previewRow);
+const previewChoices = Array.from(previewRow.querySelectorAll('input'));
+const columnSettings = [
+    ['ggtabulator.exportColumns.v1', excelChoices],
+    ['ggtabulator.previewColumns.v1', previewChoices]
+];
+const selectedColumns = inputs => Object.fromEntries(inputs.map(input => [input.name, input.checked]));
+
+function toggleSettings(open) {
+    $('#exportOptions').hidden = !open;
+    $('#configure').setAttribute('aria-expanded', open);
+}
+
+function checkColumns() {
+    const valid = excelChoices.some(input => input.checked && !input.disabled);
+    $('#optionError').hidden = valid;
+    $('#save').disabled = busy || !valid;
+    if (!valid) toggleSettings(true);
+}
+
+function saveSettings() {
+    checkColumns();
+    renderTable();
+    try {
+        for (const [key, inputs] of columnSettings) {
+            localStorage.setItem(key, JSON.stringify(selectedColumns(inputs)));
+        }
+        $('#storageNote').textContent = '设置已保存到此浏览器。';
+    } catch {
+        $('#storageNote').textContent = '浏览器禁止存储，设置仅本次有效。';
+    }
+}
+
+try {
+    for (const [key, inputs] of columnSettings) {
+        const cached = JSON.parse(localStorage.getItem(key));
+        for (const input of inputs) {
+            if (typeof cached?.[input.name] === 'boolean') input.checked = cached[input.name];
+        }
+    }
+    $('#storageNote').textContent = '此浏览器会记住勾选项，不保存表格。';
+} catch {
+    $('#storageNote').textContent = '无法读取本地设置，已使用默认选项。';
+}
+
+$('#configure').onclick = () => toggleSettings($('#exportOptions').hidden);
+$('#exportOptions').onchange = saveSettings;
+$('#defaults').onclick = () => {
+    for (const input of [...excelChoices, ...previewChoices]) input.checked = input.defaultChecked;
+    saveSettings();
+};
 
 function display(book, filename) {
     result = calculate(book);
@@ -111,6 +173,12 @@ function display(book, filename) {
     }
     $('#amount').textContent = money(result.amount);
     $('#paid').textContent = result.hasPaid ? money(result.received) : '—';
+    for (const input of [...excelChoices, ...previewChoices]) {
+        input.disabled = !result.hasPaid && ['paid', 'balance'].includes(input.name);
+    }
+    const basis = result.hasPaid ? '按应补金额' : '无已交记录，已交和退补列不可用。按总金额';
+    $('#paymentNote').textContent = basis + '加 0.1% 后向上进到分，得到微信参考金额。退款和结清不加费。';
+    checkColumns();
     const notes = [...result.warnings];
     for (const g of result.groups) {
         if (g.empty) notes.push(`D${g.row} 均价为空，${g.title} ${g.row === 1 ? '按 0 元计算' : '沿用首盒均价 ¥' + g.price.toString()}。`);
@@ -122,7 +190,8 @@ function display(book, filename) {
 
 function setBusy(value) {
     busy = value;
-    $('#pick').disabled = $('#save').disabled = $('#reset').disabled = busy;
+    $('#pick').disabled = $('#reset').disabled = $('#payment').disabled = busy;
+    $('#save').disabled = busy || !$('#optionError').hidden;
 }
 
 async function loadFile(file) {
@@ -155,6 +224,7 @@ $('#file').onchange = event => {
 };
 window.ondragover = event => {
     event.preventDefault();
+    if ($('#paymentDialog').open) return;
     $('#drop').classList.add('drag');
 };
 window.ondragleave = event => {
@@ -163,7 +233,7 @@ window.ondragleave = event => {
 window.ondrop = event => {
     event.preventDefault();
     $('#drop').classList.remove('drag');
-    loadFile(event.dataTransfer.files[0]);
+    if (!$('#paymentDialog').open) loadFile(event.dataTransfer.files[0]);
 };
 $('#reset').onclick = () => display(demoBook());
 $('#help').onclick = () => $('#instructions').showModal();
@@ -207,18 +277,22 @@ prepareFeedback();
 $('#searchCN').oninput = renderTable;
 $('#groups').onclick = () => { checking = true; renderTable(); };
 $('#preview').onclick = () => { checking = false; renderTable(); };
+function download(blob, filename) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
 $('#save').onclick = async () => {
     if (busy || !result) return;
     setBusy(true);
     try {
-        const bytes = await exportBook(result).xlsx.writeBuffer();
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([bytes], {
+        const bytes = await exportBook(result, selectedColumns(excelChoices)).xlsx.writeBuffer();
+        download(new Blob([bytes], {
             type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        }));
-        link.download = sample ? '示例肾表.xlsx' : 'output.xlsx';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        }), sample ? '示例肾表.xlsx' : 'output.xlsx');
     } catch (error) {
         showMessage('导出失败，' + error.message, true);
     } finally {

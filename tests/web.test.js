@@ -24,8 +24,9 @@ test('原模板导入、统计和导出公式', async () => {
     const output = await readBook(await exportBook(result).xlsx.writeBuffer());
     const sheet = output.worksheets[0];
     assert.equal(sheet.getCell('B2').value, '北1;真1;毛1;');
-    assert.equal(sheet.getCell('K2').formula, 'ROUND(I2-J2,2)');
-    assert.equal(sheet.getCell('K22').result, 887.98);
+    assert.equal(sheet.getCell('H1').value, '商品明细汇总');
+    assert.equal(sheet.getCell('L2').formula, 'ROUND(J2-K2,2)');
+    assert.equal(sheet.getCell('L22').result, 887.98);
     assert.equal(sheet.getCell('E22').value, null);
 });
 
@@ -56,8 +57,9 @@ test('后续分盒沿用第一盒均价，重复名称和保留列不会冲突',
     }
     rows[2][3] = 20;
     const sheet = exportBook(calculate(workbook(rows, [['a', 1]]))).worksheets[0];
-    assert.equal(sheet.getCell('AI2').result, 109);
-    assert.equal(new Set(sheet.getRow(1).values.slice(1)).size, 35);
+    assert.equal(sheet.getCell('AJ2').result, 109);
+    assert.equal(sheet.getCell('AK2').result, 109.11);
+    assert.equal(new Set(sheet.getRow(1).values.slice(1)).size, 37);
 });
 
 test('空均价、旧模板说明、付款读取中断和纯文本 CN', async () => {
@@ -81,4 +83,69 @@ test('格式错误给出原始位置，简称冲突不合并', () => {
     }
     assert.throws(() => calculate(workbook([first, ['甲', 0, 1, 'a'], ['乙', 0, 1, 'a']],
         [], [['甲', '同'], ['乙', '同']])), /简称/);
+});
+
+test('微信按个人应补金额加 0.1% 进到分，退款与结清不变，合计逐人求和', async () => {
+    const result = calculate(workbook([
+        ['A', '调价', '数量', 100],
+        ['甲', 0, 5, 'a', 'b', 'c', 'd', 'e']
+    ], [['b', 99.99], ['c', 110], ['d', 100], ['e', 99.99], ['f', 1]]));
+    const saved = await readBook(await exportBook(result).xlsx.writeBuffer());
+    const sheet = saved.worksheets[0];
+    const column = sheet.getRow(1).values.indexOf('微信参考金额');
+    assert.deepEqual(result.customers.map((c, i) => sheet.getRow(i + 2).getCell(column).result),
+        [100.1, 0.02, -10, 0, 0.02, -1]);
+    assert.equal(sheet.getRow(9).getCell(column).result, 89.14);
+    assert.equal(sheet.getRow(9).getCell(column - 1).result, 89.02);
+});
+
+test('商品明细汇总按盒保留简称、件数和仅付款记录，独立于分盒列', async () => {
+    const data = calculate(workbook([
+        ['A', '调价', '数量', 10], ['小熊', 0, 2, '团员', '团员'], ['兔', 0, 1, '团员'],
+        ['商品明细汇总'], ['小熊', 0, 1, '团员']
+    ], [['只付款', 1]], [['小熊', '熊']]));
+    const options = { details: false, groupCount: false, groupAmount: false, count: false,
+        amount: false, paid: false, balance: false, wechat: false };
+    const saved = await readBook(await exportBook(data, options).xlsx.writeBuffer());
+    const sheet = saved.worksheets[0];
+    assert.deepEqual(sheet.getRow(1).values.slice(1), ['cn', '商品明细汇总', 'cn']);
+    assert.equal(sheet.getCell('B2').value, 'A · 熊 × 2、兔 × 1\n商品明细汇总_2 · 熊 × 1');
+    assert.equal(sheet.getCell('B2').alignment.wrapText, true);
+    assert.equal(sheet.getCell('B3').value, '仅有付款记录');
+});
+
+test('仅导出汇总，隐藏退补也按真实应补额计算微信金额', () => {
+    const data = calculate(workbook([
+        ['A', '调价', '数量', 10], ['甲', 0, 1, 'a'],
+        ['B'], ['乙', 0, 2, 'a', 'a']
+    ], [['a', 15]]));
+    const sheet = exportBook(data, { details: false, groupCount: false, groupAmount: false,
+        summary: false, paid: false, balance: false }).worksheets[0];
+    assert.deepEqual(sheet.getRow(1).values.slice(1), ['cn', '总数', '总价', '微信参考金额', 'cn']);
+    assert.deepEqual(sheet.getRow(2).values.slice(1), ['a', 3, 30, 15.02, 'a']);
+    assert.equal(sheet.getCell('D4').result, 15.02);
+    assert.equal(sheet.conditionalFormattings.length, 0);
+});
+
+test('所有盒共用列设置，隐藏汇总后公式和蓝退红补跟随实际列号', () => {
+    const data = calculate(workbook([
+        ['A', '调价', '数量', 10], ['甲', 0, 1, 'a'],
+        ['B'], ['乙', 0, 1, 'a']
+    ], [['a', 8]]));
+    const sheet = exportBook(data, { details: false, groupCount: false, count: false,
+        summary: false, amount: false, wechat: false }).worksheets[0];
+    assert.deepEqual(sheet.getRow(1).values.slice(1), ['cn', 'A总价', 'B总价', '已交', '蓝退红补', 'cn']);
+    assert.equal(sheet.getCell('E2').result, 12);
+    assert.match(sheet.getCell('E2').formula, /SUM\(B2,C2\).*D2/);
+    assert.equal(sheet.conditionalFormattings[0].ref, 'E2:E2');
+});
+
+test('没有已交数据时微信按总价计算，无有效输出列时提示', () => {
+    const data = calculate(workbook([['A'], ['甲', 10.01, 1, 'a']]));
+    const options = { details: false, groupCount: false, groupAmount: false, summary: false, count: false };
+    const sheet = exportBook(data, options).worksheets[0];
+    assert.deepEqual(sheet.getRow(1).values.slice(1), ['cn', '总价', '微信参考金额', 'cn']);
+    assert.equal(sheet.getCell('C2').result, 10.03);
+    assert.match(sheet.getCell('C2').formula, /B2/);
+    assert.throws(() => exportBook(data, { ...options, amount: false, wechat: false }), /至少/);
 });

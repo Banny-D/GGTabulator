@@ -75,7 +75,7 @@ function calculate(book) {
     });
 
     const groups = [], warnings = [], orders = new Map();
-    const used = new Set(['cn', '总数', '总价', '已交', '蓝退红补']);
+    const used = new Set(['cn', '商品明细汇总', '总数', '总价', '已交', '蓝退红补', '微信参考金额']);
     let group;
     sheet.eachRow((row, n) => {
         const cells = values(row);
@@ -139,7 +139,12 @@ function calculate(book) {
             quantity += part.count;
         }
         const payment = paid.get(cn);
-        customers.push({ cn, parts, quantity, total, payment, balance: total.minus(payment ?? 0) });
+        const balance = total.minus(payment ?? 0);
+        const wechat = balance.gt(0) ? cents(balance.times('1.001')) : balance;
+        const summary = Array.from(parts, ([g, p]) =>
+            g.title + ' · ' + Array.from(p.items, ([name, n]) => name + ' × ' + n).join('、')
+        ).join('\n') || '仅有付款记录';
+        customers.push({ cn, parts, summary, quantity, total, payment, balance, wechat });
         amount = amount.plus(total);
         received = received.plus(payment ?? 0);
         count += quantity;
@@ -147,28 +152,32 @@ function calculate(book) {
     return { groups, customers, count, amount, received, hasPaid: paid.size > 0, warnings };
 }
 
-function exportBook(result) {
+function exportBook(result, options = {}) {
     const { groups, customers, count, amount, received, hasPaid } = result;
+    const show = { details: true, groupCount: true, groupAmount: true, summary: true, count: true,
+        amount: true, paid: true, balance: true, wechat: true, ...options };
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet('Sheet1', { views: [{ state: 'frozen', ySplit: 1 }] });
     const headers = ['cn'];
     const totals = new Map();
-    for (const group of groups) {
-        headers.push(group.title, group.title + '总数', group.title + '总价');
-        totals.set(headers.length - 1, group.count);
-        totals.set(headers.length, group.total);
+    function addColumn(title, total) {
+        const index = headers.push(title);
+        if (total !== undefined) totals.set(index, total);
+        return index;
     }
-    if (groups.length > 1) {
-        headers.push('总数', '总价');
-        totals.set(headers.length - 1, count);
-        totals.set(headers.length, amount);
-    }
-    const priceCol = headers.length;
-    if (hasPaid) {
-        headers.push('已交', '蓝退红补');
-        totals.set(priceCol + 1, received);
-        totals.set(priceCol + 2, amount.minus(received));
-    }
+    const groupCols = groups.map(g => ({
+        details: show.details && addColumn(g.title),
+        count: show.groupCount && addColumn(g.title + '总数', g.count),
+        amount: show.groupAmount && addColumn(g.title + '总价', g.total)
+    }));
+    const summaryCol = show.summary && addColumn('商品明细汇总');
+    const countCol = show.count && addColumn('总数', count);
+    const priceCol = show.amount && addColumn('总价', amount);
+    const paidCol = hasPaid && show.paid && addColumn('已交', received);
+    const balanceCol = hasPaid && show.balance && addColumn('蓝退红补', amount.minus(received));
+    const wechatCol = show.wechat && addColumn('微信参考金额',
+        customers.reduce((total, c) => total.plus(c.wechat), zero));
+    if (headers.length === 1) throw new Error('请至少勾选一项可用的 Excel 输出列。');
     headers.push('cn');
     if (headers.length > 16384 || customers.length + 6 > 1048576) throw new Error('超过 Excel 行列限制，请分批处理');
     const header = sheet.addRow(headers);
@@ -180,33 +189,48 @@ function exportBook(result) {
     header.eachCell((cell, col) => {
         cell.font = { bold: true };
         cell.fill = fill('FFD7E4BC');
-        sheet.getColumn(col).width = totals.has(col) ? 14 : 22;
+        sheet.getColumn(col).width = col === summaryCol ? 48 : totals.has(col) ? 14 : 22;
     });
     for (const customer of customers) {
         const row = sheet.addRow([customer.cn]);
         const n = row.number;
         const quantities = [], prices = [];
         groups.forEach((group, i) => {
-            const col = 2 + 3 * i;
+            const col = groupCols[i];
             const part = customer.parts.get(group);
             if (part) {
-                row.getCell(col).value = part.details;
-                row.getCell(col + 1).value = part.count;
-                row.getCell(col + 2).value = part.amount.toNumber();
+                if (col.details) row.getCell(col.details).value = part.details;
+                if (col.count) row.getCell(col.count).value = part.count;
+                if (col.amount) row.getCell(col.amount).value = part.amount.toNumber();
             }
-            quantities.push(letter(col + 1) + n);
-            prices.push(letter(col + 2) + n);
+            if (col.count) quantities.push(letter(col.count) + n);
+            if (col.amount) prices.push(letter(col.amount) + n);
         });
-        if (groups.length > 1) {
-            row.getCell(priceCol - 1).value = sum(quantities.join(','), customer.quantity);
-            row.getCell(priceCol).value = sum(prices.join(','), customer.total);
+        if (summaryCol) {
+            if (customer.summary.length > 32767) throw new Error(`${customer.cn} 的商品明细汇总超过 Excel 单元格长度限制，请取消勾选该列。`);
+            row.getCell(summaryCol).value = customer.summary;
         }
-        if (hasPaid) {
-            row.getCell(priceCol + 1).value = customer.payment?.toNumber() ?? null;
-            row.getCell(priceCol + 2).value = {
-                formula: `ROUND(${letter(priceCol)}${n}-${letter(priceCol + 1)}${n},2)`,
-                result: customer.balance.toNumber()
-            };
+        // 源列未导出时保留原始计算结果，避免公式引用不存在的单元格。
+        if (countCol) row.getCell(countCol).value = quantities.length
+            ? sum(quantities.join(','), customer.quantity) : customer.quantity;
+        if (priceCol) row.getCell(priceCol).value = prices.length
+            ? sum(prices.join(','), customer.total) : customer.total.toNumber();
+        if (paidCol) row.getCell(paidCol).value = customer.payment?.toNumber() ?? null;
+
+        const gross = priceCol ? letter(priceCol) + n : prices.length && `SUM(${prices.join(',')})`;
+        const net = gross && paidCol && `ROUND(${gross}-${letter(paidCol)}${n},2)`;
+        if (balanceCol) {
+            row.getCell(balanceCol).value = net
+                ? { formula: net, result: customer.balance.toNumber() } : customer.balance.toNumber();
+        }
+        if (wechatCol) {
+            const base = balanceCol ? letter(balanceCol) + n : (hasPaid ? net : gross);
+            const value = customer.wechat.toNumber();
+            // 分位金额乘 1.001 最多五位小数，先消除 Excel 浮点尾差再进位。
+            row.getCell(wechatCol).value = base ? {
+                formula: `IF(${base}>0,ROUNDUP(ROUND(${base}*1.001,5),2),${base})`,
+                result: value
+            } : value;
         }
         row.getCell(headers.length).value = customer.cn;
         row.eachCell({ includeEmpty: true }, cell => {
@@ -220,8 +244,8 @@ function exportBook(result) {
         sheet.getRow(last + 2).getCell(col).value = sum(`${ref}2:${ref}${last}`, value);
         if (value instanceof Decimal) sheet.getColumn(col).numFmt = '0.00';
     }
-    if (hasPaid) {
-        const ref = letter(priceCol + 2);
+    if (balanceCol) {
+        const ref = letter(balanceCol);
         sheet.addConditionalFormatting({
             ref: `${ref}2:${ref}${last}`,
             rules: [['greaterThan', 'FFFFC7CE', 'FF9C0006'], ['lessThanOrEqual', 'FFDCE6F1', 'FF00008B']]
