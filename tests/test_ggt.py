@@ -35,7 +35,7 @@ class TabulatorTest(unittest.TestCase):
             sheet.append(row)
 
     def test_template(self):
-        convert(Path(__file__).with_name('input.xlsx'), self.output)
+        convert(Path(__file__).resolve().parents[1] / 'input.xlsx', self.output)
         data = load_workbook(self.output, data_only=True).active
         self.assertEqual(sum(r[0] is not None for r in list(data.values)[1:22]), 19)
         self.assertEqual(list(data.values)[21][7:11], (83, 917.98, 30, 887.98))

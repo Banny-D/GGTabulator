@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>GGTabulator · 谷圈开团打表小助手</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="vendor/exceljs.min.js"></script>
+  <script defer src="vendor/decimal.min.js"></script>
+  <script defer src="vendor/jszip.min.js"></script>
+  <script defer src="tabulator.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2Q7 5 4 5v7q0 6 8 10 8-4 8-10V5q-3 0-8-3Z"/><path d="m8.5 12 2.4 2.4 4.8-5"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1c0-7 14-7 14 0v1m0-15q5 3 0 6m2 3q4 1 4 6"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v4"/></symbol>
+    <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 10V7H5a2 2 0 0 1 0-4h12v4M3 5v13q0 2 2 2h15v-4"/><rect x="14" y="10" width="8" height="6" rx="2"/><path d="M17 13h.1"/></symbol>
+    <symbol id="coins" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 8 3 4 3-4m-6 4h6m-6 3h6m-3-3v5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="sheet" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="white"/><path d="m9 13 2 2 4-5"/></symbol>
+  </svg>
+  <header><nav class="wrap">
+    <div class="brand"><img src="logo.svg" alt="" width="38" height="38">GGTabulator</div>
+    <span class="tagline">谷圈开团打表小助手</span>
+    <button id="help" aria-label="使用说明" title="使用说明"><svg><use href="#book"/></svg><span>使用说明</span></button>
+    <button id="contact" aria-haspopup="dialog"><svg><use href="#mail"/></svg>联系作者</button>
+    <a class="outline" href="../input.xlsx" download="input.xlsx"><svg><use href="#down"/></svg>下载模板</a>
+  </nav></header>
+  <main class="wrap">
+    <section class="hero" id="drop">
+      <div>
+        <h1>排表一键转<span>肾表</span></h1>
+        <p>自动整理商品明细，按 CN 汇总应收、已交和退补金额。</p>
+        <div class="actions">
+          <input hidden type="file" id="file" accept=".xlsx">
+          <button class="primary" id="pick"><svg><use href="#upload"/></svg><span>选择排表文件</span></button>
+          <span>或拖入 .xlsx 文件</span>
+        </div>
+      </div>
+      <img src="mascot.svg" alt="" class="mascot">
+    </section>
+    <div class="meta">
+      <span id="demo">示例数据</span><span id="filename" aria-live="polite"></span>
+      <button id="reset" hidden>清除文件</button>
+      <span class="privacy"><svg><use href="#shield"/></svg>文件仅在本机处理</span>
+    </div>
+    <div id="message" role="alert" hidden>
+      <span id="messageText"></span>
+      <button id="report" aria-haspopup="dialog" hidden>反馈问题</button>
+    </div>
+    <section id="results" aria-label="统计结果">
+      <div class="stats">
+        <div><i><svg><use href="#people"/></svg></i><div>参团人数<strong id="peopleCount"></strong></div></div>
+        <div><i><svg><use href="#box"/></svg></i><div>商品总数<strong id="quantity"></strong></div></div>
+        <div><i><svg><use href="#wallet"/></svg></i><div>应收总额<strong id="amount"></strong></div></div>
+        <div><i><svg><use href="#coins"/></svg></i><div>已交总额<strong id="paid"></strong></div></div>
+      </div>
+      <section class="panel">
+        <div class="toolbar">
+          <div class="tabs">
+            <button id="preview" aria-pressed="true"><svg><use href="#sheet"/></svg>肾表预览</button>
+            <button id="groups" aria-pressed="false"><svg><use href="#check"/></svg>分盒校验</button>
+          </div>
+          <div class="tools">
+            <label><svg><use href="#search"/></svg><input id="searchCN" type="search" placeholder="搜索 CN" aria-label="搜索 CN"></label>
+            <button id="save" class="primary"><svg><use href="#down"/></svg><span>导出肾表</span></button>
+          </div>
+        </div>
+        <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+        <div id="summary"></div>
+      </section>
+    </section>
+  </main>
+  <dialog id="instructions" aria-labelledby="guide">
+    <form method="dialog"><button aria-label="关闭使用说明"><svg><use href="#close"/></svg></button></form>
+    <h2 id="guide">使用说明</h2>
+    <h3>1　填写排表</h3>
+    <p>下载模板并在第一张表里填写。首行 A 列填分盒名，D1 填均价，留空按 0 元。后续分盒行留空 B、C 列，D 列留空沿用 D1。</p>
+    <p>商品行依次填商品名、调价、数量，从 D 列开始连续填 CN。每件按均价加调价向上进到分，再汇总。</p>
+    <h3>2　按需填写简称和已交金额</h3>
+    <p>在 symbol 表填写商品名和简称。在 paid 表的表头下填写 CN 和已交金额，重复 CN 自动合并。无需退补可清空或删除 paid 表。</p>
+    <h3>3　导入、核对并导出</h3>
+    <p>选择或拖入 .xlsx 文件。查看分盒调价和，核对红色应补、蓝色应退金额。搜索仅筛选预览，导出始终包含全部记录。</p>
+    <a href="../input.xlsx" download="input.xlsx" class="primary"><svg><use href="#down"/></svg>下载模板</a>
+  </dialog>
+  <dialog id="feedback" aria-labelledby="feedbackTitle">
+    <form method="dialog"><button aria-label="关闭联系作者"><svg><use href="#close"/></svg></button></form>
+    <h2 id="feedbackTitle">联系作者</h2>
+    <div class="address">
+      <a id="email" href="mailto:xinyi.bit@qq.com"><svg><use href="#mail"/></svg>xinyi.bit@qq.com</a>
+      <button id="copyEmail"><svg><use href="#copy"/></svg>复制邮箱</button>
+    </div>
+    <div class="description">
+      <label for="feedbackText">问题描述或建议</label>
+      <button id="copyText" disabled><svg><use href="#copy"/></svg>复制描述</button>
+    </div>
+    <textarea id="feedbackText" rows="5" placeholder="请描述你做了哪些操作、预期的结果和实际遇到的问题。若有报错，可以贴上提示文字。"></textarea>
+    <p>请勿填写真实 CN 或付款信息。网页不会附带表格。</p>
+    <p>邮件需在邮箱中确认发送。点击 GitHub 按钮会将描述带到 GitHub，登录并提交后内容公开。</p>
+    <p id="longDescription" hidden>描述较长，无法自动带入。请先复制描述，再粘贴到邮件或 GitHub。</p>
+    <p id="feedbackStatus" role="status"></p>
+    <div class="feedback-actions">
+      <a id="writeMail" class="primary"><svg><use href="#mail"/></svg>写邮件</a>
+      <a id="issue" class="outline" target="_blank" rel="noopener noreferrer">在 GitHub 反馈<svg><use href="#external"/></svg></a>
+    </div>
+  </dialog>
+</body>
+</html>
