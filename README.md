@@ -30,7 +30,8 @@ https://github.com/Banny-D/GGTabulator/releases/download/Latest/GGT_latest.zip)
 
 ## 本地使用
 
-- **网页版**　下载并解压完整仓库，双击 [docs/index.html](docs/index.html)，拖入排表即可预览、校验和导出。支持离线使用。
+- **离线单文件版**　解压 `GGTabulator-offline.zip`，用新版浏览器打开 `GGTabulator.html`。排表模板已内置，无需安装 Python 或启动服务器。
+- **网页版源码**　下载并解压完整仓库，双击 [docs/index.html](docs/index.html)，拖入排表即可预览、校验和导出。
 - **命令行版**　安装下方 Python 依赖后，在仓库根目录运行 `python GGT.py`。已有打包版本的用户可将 `GGT.exe` 和 `input.xlsx` 放在同一目录运行。
 
 两种方式使用相同的[排表模板](input.xlsx)。详见[操作步骤、填表规则与退补说明](docs/usage.md)。
@@ -54,6 +55,10 @@ node --test tests/web.test.js
 ```
 
 网页依赖及许可证位于 `docs/vendor/`，包括 ExcelJS 4.4.0、decimal.js-light 2.5.1 和 JSZip 3.10.1。
+
+## 构建离线单文件版
+
+先确认根目录的 `input.xlsx` 是可公开的示例模板。运行 `python build_release.py`，仅需 Python 标准库。构建脚本将网页、运行依赖、许可证、图标和模板合并到 `dist/GGTabulator.html`，同时生成可作为 Release 附件的 `dist/GGTabulator-offline.zip`。两者任选一个分发即可。
 
 ## 打包exe
 
